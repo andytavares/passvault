@@ -2,6 +2,7 @@ package tui
 
 import (
 	"strings"
+	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -17,9 +18,8 @@ func (m Model) updatePrompt(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "enter":
 		return m.submitPrompt()
 	case "backspace":
-		if m.input != "" {
-			m.input = m.input[:len(m.input)-1]
-		}
+		_, size := utf8.DecodeLastRuneInString(m.input)
+		m.input = m.input[:len(m.input)-size]
 		return m, nil
 	}
 	if text := msg.Key().Text; text != "" {
@@ -28,27 +28,24 @@ func (m Model) updatePrompt(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// promptSubmits maps each prompt to the action enter runs.
+var promptSubmits = map[promptKind]func(Model) (tea.Model, tea.Cmd){
+	promptNewName:   Model.submitNewName,
+	promptNewEnv:    Model.submitNewEnv,
+	promptNewValue:  Model.submitNewValue,
+	promptDelete:    Model.submitDelete,
+	promptRollback:  Model.submitRollback,
+	promptAddName:   func(m Model) (tea.Model, tea.Cmd) { return m.nextPrompt(promptAddEnv) },
+	promptAddEnv:    Model.submitAddSecret,
+	promptEnvName:   Model.submitEnvName,
+	promptEnvRemove: Model.submitEnvRemove,
+	promptEnvValue:  Model.submitEnvValue,
+}
+
 // submitPrompt validates the input and runs the prompt's action.
 func (m Model) submitPrompt() (tea.Model, tea.Cmd) {
-	switch m.prompt {
-	case promptNewName:
-		return m.submitNewName()
-	case promptNewEnv:
-		return m.submitNewEnv()
-	case promptNewValue:
-		return m.submitNewValue()
-	case promptDelete:
-		return m.submitDelete()
-	case promptRollback:
-		return m.submitRollback()
-	case promptAddName:
-		return m.nextPrompt(promptAddEnv)
-	case promptAddEnv:
-		return m.submitAddSecret()
-	case promptEnvName:
-		return m.submitEnvName()
-	case promptEnvRemove:
-		return m.submitEnvRemove()
+	if submit, ok := promptSubmits[m.prompt]; ok {
+		return submit(m)
 	}
 	return m, nil
 }
@@ -138,7 +135,7 @@ func (m Model) promptView() string {
 		return "env name (empty for none)\n> " + m.input
 	case promptNewEnv:
 		return "Env name for " + m.pending + "\n> " + m.input
-	case promptEnvName, promptEnvRemove:
+	case promptEnvName, promptEnvRemove, promptEnvValue:
 		return m.envPromptText()
 	}
 	return ""

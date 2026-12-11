@@ -1,7 +1,9 @@
 package tui
 
 import (
+	"context"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -316,5 +318,229 @@ func TestEnvNewWithInvalidEnvCreatesNothing(t *testing.T) {
 	}
 	if f.deps.Store.Exists("work/bad") {
 		t.Fatal("pass entry must not be created")
+	}
+}
+
+const alphaItem = `{"id":"a1","title":"Alpha","vault":{"name":"Private"},"fields":[` +
+	`{"label":"credential","reference":"op://Private/Alpha/credential","type":"CONCEALED","value":"alpha-value"}]}`
+
+const alphaRef = "op://Private/Alpha/credential"
+
+// writeAlphaItem gives the fake op the item that `op item get Alpha` returns.
+func writeAlphaItem(t *testing.T, f *fixture) {
+	t.Helper()
+	writeMapping(t, filepath.Join(f.env.Root, "op-item-Alpha.json"), alphaItem)
+}
+
+// pressEnvValue opens the value prompt on entry index and types value.
+func openEnvValuePrompt(t *testing.T, m Model, downs int) Model {
+	t.Helper()
+	for range downs {
+		m = update(t, m, press("j"))
+	}
+	m = update(t, m, press("e"))
+	if m.prompt != promptEnvValue {
+		t.Fatalf("prompt = %v, want promptEnvValue", m.prompt)
+	}
+	return m
+}
+
+func revealSelected(t *testing.T, m Model) Model {
+	t.Helper()
+	next, cmd := m.Update(press("enter"))
+	if cmd == nil {
+		t.Fatal("enter returned no command")
+	}
+	reveal, ok := revealFromBatch(t, cmd)
+	if !ok {
+		t.Fatal("enter did not return a reveal")
+	}
+	return update(t, next.(Model), reveal)
+}
+
+func TestEnvEnterRevealsSelectedValueAndEnterAgainHidesIt(t *testing.T) {
+	f := newFixture(t)
+	m := revealSelected(t, envModel(t, f))
+	if m.reveal == nil || m.reveal.name != "alpha" || !strings.Contains(viewText(m), "alpha-value") {
+		t.Fatalf("reveal = %+v; view:\n%s", m.reveal, viewText(m))
+	}
+	m = update(t, m, press("enter"))
+	if m.reveal != nil || strings.Contains(viewText(m), "alpha-value") {
+		t.Errorf("second enter must hide the value; reveal = %+v", m.reveal)
+	}
+}
+
+func TestEnvMovingHidesRevealedValue(t *testing.T) {
+	f := newFixture(t)
+	m := revealSelected(t, envModel(t, f))
+	m = update(t, m, press("j"))
+	if m.reveal != nil {
+		t.Error("moving the cursor must hide the value")
+	}
+}
+
+func TestEnvValuePromptNamesWhereTheValueIsWritten(t *testing.T) {
+	cases := map[string]struct {
+		downs int
+		want  string
+	}{
+		"1Password entry": {0, "New value for alpha (hidden)\nwrites 1Password " + alphaRef},
+		"local entry":     {2, "New value for zeta (hidden)\nwrites pass"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			m := openEnvValuePrompt(t, envModel(t, newFixture(t)), tc.downs)
+			m = update(t, m, press("s"))
+			if got := m.promptView(); got != tc.want+"\n> •" {
+				t.Errorf("prompt = %q, want %q", got, tc.want+"\n> •")
+			}
+		})
+	}
+}
+
+func TestEnvEditLocalEntryWritesPassOnly(t *testing.T) {
+	f := newFixture(t)
+	m := openEnvValuePrompt(t, envModel(t, f), 2)
+	m = typeKeys(t, m, "new-zeta")
+	if got := f.env.Show(t, "zeta"); got != "new-zeta" {
+		t.Errorf("pass zeta = %q, want new-zeta", got)
+	}
+	if m.notice != "set zeta in pass" {
+		t.Errorf("notice = %q", m.notice)
+	}
+	for _, line := range f.env.Log(t, "op") {
+		if strings.HasPrefix(line, "item edit") {
+			t.Errorf("local entry ran %q", line)
+		}
+	}
+}
+
+func TestEnvEdit1PasswordEntryWritesOpThenPassThenMarksSynced(t *testing.T) {
+	f := newFixture(t)
+	writeAlphaItem(t, f)
+	f.env.SetOp(t, alphaRef, "new-alpha")
+	m := openEnvValuePrompt(t, envModel(t, f), 0)
+	m = typeKeys(t, m, "new-alpha")
+	edited, err := os.ReadFile(filepath.Join(f.env.Root, "op-item-edit-a1.json"))
+	if err != nil || !strings.Contains(string(edited), "new-alpha") {
+		t.Errorf("op edit input = %q, err = %v", edited, err)
+	}
+	if got := f.env.Show(t, "alpha"); got != "new-alpha" {
+		t.Errorf("pass alpha = %q, want new-alpha", got)
+	}
+	if got := f.state.Entries["alpha"].SyncedAt; !got.Equal(f.now) {
+		t.Errorf("SyncedAt = %v, want %v", got, f.now)
+	}
+	if m.notice != "set alpha in 1Password and pass" {
+		t.Errorf("notice = %q", m.notice)
+	}
+	assertAlphaUnchanged(t, f)
+}
+
+// assertAlphaUnchanged runs a live check: after an edit, 1Password and pass
+// must match, so the next sync has nothing to ask.
+func assertAlphaUnchanged(t *testing.T, f *fixture) {
+	t.Helper()
+	current, err := f.deps.Mapping()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := syncer.Syncer{Source: f.deps.Source, Vault: f.deps.Store, State: &f.state, Now: f.deps.Now}
+	entries, err := s.Check(context.Background(), current, []string{"alpha"})
+	if err != nil || len(entries) != 1 || entries[0].Action != syncer.ActionUnchanged {
+		t.Errorf("check = %+v, err = %v; want alpha unchanged", entries, err)
+	}
+}
+
+func TestEnvEditWhenOpSignedOutLeavesPassAndSaysSo(t *testing.T) {
+	f := newFixture(t)
+	writeAlphaItem(t, f)
+	f.env.SetOpSignedIn(t, false)
+	m := openEnvValuePrompt(t, envModel(t, f), 0)
+	m = typeKeys(t, m, "new-alpha")
+	if m.err == nil || !strings.Contains(m.err.Error(), "1Password is signed out") {
+		t.Errorf("err = %v, want a signed-out error", m.err)
+	}
+	if got := f.env.Show(t, "alpha"); got != "alpha-value" {
+		t.Errorf("pass alpha = %q, want alpha-value", got)
+	}
+	for _, line := range f.env.Log(t, "op") {
+		if strings.HasPrefix(line, "item edit") {
+			t.Errorf("signed out ran %q", line)
+		}
+	}
+}
+
+func TestEnvEditHidesAValueRevealedBeforeIt(t *testing.T) {
+	f := newFixture(t)
+	m := revealSelected(t, envModel(t, f))
+	m = update(t, m, press("e"))
+	m = typeKeys(t, m, "new-alpha")
+	if m.reveal != nil {
+		t.Errorf("an edit must hide the old revealed value; reveal = %+v", m.reveal)
+	}
+}
+
+func TestEnvEditIsRefusedWhileASyncRuns(t *testing.T) {
+	m := envModel(t, newFixture(t))
+	m.syncing = true
+	m = update(t, m, press("e"))
+	if m.prompt != promptNone || m.notice != "a sync is running; edit after it ends" {
+		t.Errorf("prompt = %v, notice = %q", m.prompt, m.notice)
+	}
+}
+
+func TestEnvViewSwitchHidesRevealedValue(t *testing.T) {
+	m := revealSelected(t, envModel(t, newFixture(t)))
+	m = update(t, m, press("tab"))
+	if m.reveal != nil {
+		t.Error("switching view must hide the value")
+	}
+}
+
+func TestEnvEditWhenOpEditFailsKeepsPassValue(t *testing.T) {
+	f := newFixture(t)
+	writeAlphaItem(t, f)
+	f.env.SetOpEditFails(t)
+	m := openEnvValuePrompt(t, envModel(t, f), 0)
+	m = typeKeys(t, m, "new-alpha")
+	if m.err == nil {
+		t.Error("a failed op edit must show an error")
+	}
+	if got := f.env.Show(t, "alpha"); got != "alpha-value" {
+		t.Errorf("pass alpha = %q, want alpha-value", got)
+	}
+}
+
+func TestEnvEditWhen1PasswordDoesNotKeepValueLeavesPassUnchanged(t *testing.T) {
+	f := newFixture(t)
+	writeAlphaItem(t, f)
+	m := openEnvValuePrompt(t, envModel(t, f), 0)
+	m = typeKeys(t, m, "new-alpha")
+	want := "1Password did not keep the new value for alpha; pass unchanged"
+	if m.err == nil || m.err.Error() != want {
+		t.Errorf("err = %v, want %q", m.err, want)
+	}
+	if got := f.env.Show(t, "alpha"); got != "alpha-value" {
+		t.Errorf("pass alpha = %q, want alpha-value", got)
+	}
+	if got := f.state.Entries["alpha"].SyncedAt; !got.IsZero() {
+		t.Errorf("SyncedAt = %v, want zero", got)
+	}
+}
+
+func TestEnvEditEmptyValueKeepsPromptOpen(t *testing.T) {
+	f := newFixture(t)
+	m := openEnvValuePrompt(t, envModel(t, f), 0)
+	m = update(t, m, press("enter"))
+	if m.prompt != promptEnvValue {
+		t.Errorf("prompt = %v, want promptEnvValue", m.prompt)
+	}
+}
+
+func TestEnvFooterListsShowAndEditKeys(t *testing.T) {
+	footer := ansi.Strip(envModel(t, newFixture(t)).footer())
+	if !strings.Contains(footer, "enter show/hide • e edit value • n new") {
+		t.Errorf("footer = %q", footer)
 	}
 }

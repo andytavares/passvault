@@ -55,6 +55,7 @@ func newFixture(t *testing.T) *fixture {
 		Store:       &store.Store{Runner: env.Runner(), Dir: env.Paths.StoreDir},
 		Source:      client,
 		Items:       client,
+		Fields:      client,
 		State:       func() (syncer.State, error) { return f.state, nil },
 		SaveState:   func(s syncer.State) error { f.state = s; return nil },
 		Now:         func() time.Time { return f.now },

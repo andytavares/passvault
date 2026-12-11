@@ -35,6 +35,7 @@ func (a *app) tuiDeps() tui.Deps {
 		Store:       a.store(),
 		Source:      client,
 		Items:       client,
+		Fields:      client,
 		State:       func() (syncer.State, error) { return syncer.LoadState(a.paths.State()) },
 		SaveState:   func(state syncer.State) error { return syncer.SaveState(a.paths.State(), state) },
 		Now:         a.now,

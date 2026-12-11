@@ -170,6 +170,12 @@ func (e *Env) SetOpItems(t *testing.T, json string) {
 	writeFile(t, filepath.Join(e.Root, "op-items.json"), json)
 }
 
+// SetOpEditFails makes the fake `op item edit` exit 1 with "[ERROR] edit failed".
+func (e *Env) SetOpEditFails(t *testing.T) {
+	t.Helper()
+	writeFile(t, filepath.Join(e.Root, "op-edit-fail"), "")
+}
+
 // SetBrewInstalled marks a fake brew package as installed.
 func (e *Env) SetBrewInstalled(t *testing.T, name, version string) {
 	t.Helper()
@@ -258,6 +264,10 @@ case "$1" in
   item)
     [ "$2" = "list" ] && { cat "$root/op-items.json" 2>/dev/null || echo '[]'; exit 0; }
     [ "$2" = "get" ] && { cat "$root/op-item-$3.json" 2>/dev/null || { echo "[ERROR] item not found" >&2; exit 1; }; exit 0; }
+    [ "$2" = "edit" ] && {
+      [ -f "$root/op-edit-fail" ] && { echo "[ERROR] edit failed" >&2; exit 1; }
+      cat > "$root/op-item-edit-$3.json"; exit 0
+    }
     exit 1 ;;
   --version) echo "2.41.0" ;;
   *) echo "fake op: unsupported $*" >&2; exit 2 ;;

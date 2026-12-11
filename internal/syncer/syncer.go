@@ -338,12 +338,11 @@ func (s *Syncer) applyOrphan(ctx context.Context, run run, entry *Entry) error {
 // refresh updates SyncedAt for adds and overwrites; an unchanged entry
 // keeps its first sync time.
 func (s *Syncer) markSynced(entry *Entry, refresh bool) {
-	state, ok := s.State.Entries[entry.Secret.Pass]
+	_, ok := s.State.Entries[entry.Secret.Pass]
 	if ok && !refresh {
 		return
 	}
-	state.SyncedAt = s.Now()
-	s.State.Entries[entry.Secret.Pass] = state
+	s.State.MarkSynced(entry.Secret.Pass, s.Now())
 }
 
 // finish tags the store when anything changed and stamps state entries.

@@ -61,7 +61,8 @@ end marker (or the reverse) makes setup stop with an error instead of guessing.
 What pvault does to keep values out of places they leak from:
 
 - **Never in argv.** Values go to `pass insert` on stdin and come from `op read` on
-  stdout. `ps` never shows them.
+  stdout. The TUI's 1Password edit sends the item JSON to `op item edit` on stdin.
+  `ps` never shows them.
 - **Never on disk outside pass.** `state.json`, the manifest, reports and error
   messages hold names, lengths, times and tags only. `op` errors include stderr only,
   never partial stdout.
