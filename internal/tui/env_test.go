@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -432,6 +433,68 @@ func TestEnvEdit1PasswordEntryWritesOpThenPassThenMarksSynced(t *testing.T) {
 	}
 	if m.notice != "set alpha in 1Password and pass" {
 		t.Errorf("notice = %q", m.notice)
+	}
+	assertAlphaUnchanged(t, f)
+}
+
+// assertAlphaUnchanged runs a live check: after an edit, 1Password and pass
+// must match, so the next sync has nothing to ask.
+func assertAlphaUnchanged(t *testing.T, f *fixture) {
+	t.Helper()
+	current, err := f.deps.Mapping()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := syncer.Syncer{Source: f.deps.Source, Vault: f.deps.Store, State: &f.state, Now: f.deps.Now}
+	entries, err := s.Check(context.Background(), current, []string{"alpha"})
+	if err != nil || len(entries) != 1 || entries[0].Action != syncer.ActionUnchanged {
+		t.Errorf("check = %+v, err = %v; want alpha unchanged", entries, err)
+	}
+}
+
+func TestEnvEditWhenOpSignedOutLeavesPassAndSaysSo(t *testing.T) {
+	f := newFixture(t)
+	writeAlphaItem(t, f)
+	f.env.SetOpSignedIn(t, false)
+	m := openEnvValuePrompt(t, envModel(t, f), 0)
+	m = typeKeys(t, m, "new-alpha")
+	if m.err == nil || !strings.Contains(m.err.Error(), "1Password is signed out") {
+		t.Errorf("err = %v, want a signed-out error", m.err)
+	}
+	if got := f.env.Show(t, "alpha"); got != "alpha-value" {
+		t.Errorf("pass alpha = %q, want alpha-value", got)
+	}
+	for _, line := range f.env.Log(t, "op") {
+		if strings.HasPrefix(line, "item edit") {
+			t.Errorf("signed out ran %q", line)
+		}
+	}
+}
+
+func TestEnvEditHidesAValueRevealedBeforeIt(t *testing.T) {
+	f := newFixture(t)
+	m := revealSelected(t, envModel(t, f))
+	m = update(t, m, press("e"))
+	m = typeKeys(t, m, "new-alpha")
+	if m.reveal != nil {
+		t.Errorf("an edit must hide the old revealed value; reveal = %+v", m.reveal)
+	}
+}
+
+func TestEnvEditIsRefusedWhileASyncRuns(t *testing.T) {
+	m := envModel(t, newFixture(t))
+	m.syncing = true
+	m = update(t, m, press("e"))
+	if m.prompt != promptNone || m.notice != "a sync is running; edit after it ends" {
+		t.Errorf("prompt = %v, notice = %q", m.prompt, m.notice)
+	}
+}
+
+func TestEnvViewSwitchHidesRevealedValue(t *testing.T) {
+	m := revealSelected(t, envModel(t, newFixture(t)))
+	m = update(t, m, press("tab"))
+	if m.reveal != nil {
+		t.Error("switching view must hide the value")
 	}
 }
 

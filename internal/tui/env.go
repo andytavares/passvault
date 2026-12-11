@@ -52,6 +52,10 @@ func (m Model) moveEnvCursor(key string) Model {
 
 // startEnvValue opens the hidden prompt for the entry's new value.
 func (m Model) startEnvValue(name string) Model {
+	if m.syncing {
+		m.notice = "a sync is running; edit after it ends"
+		return m
+	}
 	if name != "" {
 		m.prompt, m.input, m.pending = promptEnvValue, "", name
 	}
@@ -65,6 +69,7 @@ func (m Model) submitEnvValue() (tea.Model, tea.Cmd) {
 	}
 	name, value := m.pending, m.input
 	m.prompt, m.input, m.pending = promptNone, "", ""
+	m.clearReveal()
 	return m, setValueCmd(m.deps, name, value)
 }
 
@@ -93,6 +98,9 @@ func setValueCmd(deps Deps, name, value string) tea.Cmd {
 // pass, then marks the entry synced.
 func setOnePasswordValue(deps Deps, secret mapping.Secret, value []byte) tea.Msg {
 	ctx, name, ref := context.Background(), secret.Pass, secret.Ref
+	if !opHealthy(deps.Source) {
+		return errMsg{fmt.Errorf("1Password is signed out; sign in and retry. %s is unchanged", name)}
+	}
 	if err := deps.Fields.SetField(ctx, ref, value); err != nil {
 		return errMsg{err}
 	}

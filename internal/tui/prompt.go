@@ -2,6 +2,7 @@ package tui
 
 import (
 	"strings"
+	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -17,9 +18,8 @@ func (m Model) updatePrompt(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "enter":
 		return m.submitPrompt()
 	case "backspace":
-		if m.input != "" {
-			m.input = m.input[:len(m.input)-1]
-		}
+		_, size := utf8.DecodeLastRuneInString(m.input)
+		m.input = m.input[:len(m.input)-size]
 		return m, nil
 	}
 	if text := msg.Key().Text; text != "" {

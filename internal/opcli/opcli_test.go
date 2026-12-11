@@ -258,3 +258,23 @@ func TestSetFieldEditFailureReturnsStderrNotValue(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestSetFieldRejectsInvalidUTF8WithoutRunningOp(t *testing.T) {
+	env, client := newClient(t)
+	writeItem(t, env, editableItem)
+	err := client.SetField(context.Background(), "op://Private/App/token", []byte{'a', 0xc3})
+	if err == nil || !strings.Contains(err.Error(), "not valid UTF-8") {
+		t.Fatalf("err = %v, want a UTF-8 error", err)
+	}
+	if lines := env.Log(t, "op"); len(lines) != 0 {
+		t.Fatalf("op ran: %v", lines)
+	}
+}
+
+func TestSetFieldAllowsTheWordPasskeyInsideAValue(t *testing.T) {
+	env, client := newClient(t)
+	writeItem(t, env, strings.Replace(editableItem, `"keep-me"`, `"mypasskey1"`, 1))
+	if err := client.SetField(context.Background(), "op://Private/App/token", []byte("new-token")); err != nil {
+		t.Fatalf("err = %v; a value that only contains the word must not block the edit", err)
+	}
+}

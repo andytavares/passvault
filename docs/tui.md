@@ -134,7 +134,7 @@ Mapping view (`e`).
 | Key | Action |
 |---|---|
 | `enter` | show the value for 10 seconds. `enter` again, moving, or switching view hides it |
-| `e` | set a new value, typed hidden. A local entry writes pass. A 1Password entry writes 1Password first, then pass, and marks it synced. An item that may hold a passkey is refused |
+| `e` | set a new value, typed hidden. A local entry writes pass. A 1Password entry writes 1Password first, then pass, and marks it synced. An item that may hold a passkey is refused, and so is a 1Password write while `op` is signed out. `e` does nothing while a sync runs |
 | `n` | create a pass entry with an env variable: type the entry name, the env name and the value. The entry gets a local `[[secret]]`. An existing entry name is refused; select it and press `a` |
 | `a` | add or rename the env variable (upper-cased for you). On an entry with no `[[secret]]`, adds a local one |
 | `space` | turn the variable on or off (`enabled = false`) |

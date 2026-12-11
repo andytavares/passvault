@@ -8,11 +8,14 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/atavares-klaviyo/pass-vault/internal/execx"
 )
 
-var passkeyPattern = regexp.MustCompile("(?i)passkey")
+// passkeyPattern finds "passkey" as a whole JSON string, such as a field
+// type, so a value that only contains the word does not match.
+var passkeyPattern = regexp.MustCompile(`(?i)"passkey"`)
 
 // Client talks to op for one optional account.
 type Client struct {
@@ -121,6 +124,9 @@ func (c *Client) ItemFields(ctx context.Context, id string) (Item, error) {
 // SetField replaces the value of the field at ref (op://VAULT/ITEM/[SECTION/]FIELD).
 // It edits through the item's JSON on stdin, so the value never reaches argv.
 func (c *Client) SetField(ctx context.Context, ref string, value []byte) error {
+	if !utf8.Valid(value) {
+		return fmt.Errorf("new value for %s is not valid UTF-8", ref)
+	}
 	vault, item, err := splitRef(ref)
 	if err != nil {
 		return err
