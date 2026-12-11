@@ -127,12 +127,14 @@ copy the value.
 ## Env
 
 Lists every entry with its env variable, scope, state (`● on`, `○ off`) and source
-(`1Password`, or `local` for an entry with no `ref`). Changes go to the mapping file;
-only `n` writes a pass entry. Scope and commands are edited in the
+(`1Password`, or `local` for an entry with no `ref`). Settings go to the mapping file.
+`n` and `e` write values. Scope and commands are edited in the
 Mapping view (`e`).
 
 | Key | Action |
 |---|---|
+| `enter` | show the value for 10 seconds. `enter` again, moving, or switching view hides it |
+| `e` | set a new value, typed hidden. A local entry writes pass. A 1Password entry writes 1Password first, then pass, and marks it synced. An item that may hold a passkey is refused |
 | `n` | create a pass entry with an env variable: type the entry name, the env name and the value. The entry gets a local `[[secret]]`. An existing entry name is refused; select it and press `a` |
 | `a` | add or rename the env variable (upper-cased for you). On an entry with no `[[secret]]`, adds a local one |
 | `space` | turn the variable on or off (`enabled = false`) |

@@ -106,11 +106,19 @@ func (m Model) toggleReveal() (tea.Model, tea.Cmd) {
 	if !ok {
 		return m, nil
 	}
-	if m.reveal != nil && m.reveal.name == row.Name {
+	return m.toggleRevealOf(row.Name)
+}
+
+// toggleRevealOf hides name when it is shown, else decrypts it.
+func (m Model) toggleRevealOf(name string) (tea.Model, tea.Cmd) {
+	if name == "" {
+		return m, nil
+	}
+	if m.reveal != nil && m.reveal.name == name {
 		m.clearReveal()
 		return m, nil
 	}
-	return m, revealCmd(m.deps.Store, row.Name)
+	return m, revealCmd(m.deps.Store, name)
 }
 
 // openEntryHistory opens History filtered to the selected entry.
@@ -300,7 +308,7 @@ func (m Model) detailFields(row syncer.StatusRow) []string {
 	if m.mapping.IsAudited(row.Name) {
 		fields = append(fields, "Audit      on · reveal and copy are logged")
 	}
-	fields = append(fields, "Value      "+m.valueText(row))
+	fields = append(fields, "Value      "+m.valueText(row.Name))
 	if !row.SyncedAt.IsZero() {
 		fields = append(fields, "Last sync  "+row.SyncedAt.Format("2006-01-02 15:04")+"  "+row.Tag)
 	}
@@ -309,8 +317,8 @@ func (m Model) detailFields(row syncer.StatusRow) []string {
 
 // valueText shows the revealed value or the masked placeholder. The length
 // appears only after a reveal, never from state.
-func (m Model) valueText(row syncer.StatusRow) string {
-	if m.reveal != nil && m.reveal.name == row.Name {
+func (m Model) valueText(name string) string {
+	if m.reveal != nil && m.reveal.name == name {
 		return m.reveal.value
 	}
 	return strings.Repeat("•", 16) + "  press enter to reveal"

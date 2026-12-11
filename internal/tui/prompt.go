@@ -49,6 +49,8 @@ func (m Model) submitPrompt() (tea.Model, tea.Cmd) {
 		return m.submitEnvName()
 	case promptEnvRemove:
 		return m.submitEnvRemove()
+	case promptEnvValue:
+		return m.submitEnvValue()
 	}
 	return m, nil
 }
@@ -138,7 +140,7 @@ func (m Model) promptView() string {
 		return "env name (empty for none)\n> " + m.input
 	case promptNewEnv:
 		return "Env name for " + m.pending + "\n> " + m.input
-	case promptEnvName, promptEnvRemove:
+	case promptEnvName, promptEnvRemove, promptEnvValue:
 		return m.envPromptText()
 	}
 	return ""

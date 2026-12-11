@@ -1,6 +1,9 @@
 package tui
 
 import (
+	"bytes"
+	"context"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -8,16 +11,19 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/atavares-klaviyo/pass-vault/internal/mapping"
+	"github.com/atavares-klaviyo/pass-vault/internal/syncer"
 )
 
 // updateEnv handles keys in the Env view.
 func (m Model) updateEnv(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	name, secret := m.envSelection()
 	switch msg.String() {
-	case "up", "k":
-		m.envCursor = clampIndex(m.envCursor-1, len(m.envEntries()))
-	case "down", "j":
-		m.envCursor = clampIndex(m.envCursor+1, len(m.envEntries()))
+	case "up", "k", "down", "j":
+		return m.moveEnvCursor(msg.String()), nil
+	case "enter":
+		return m.toggleRevealOf(name)
+	case "e":
+		return m.startEnvValue(name), nil
 	case "n":
 		m.prompt, m.input = promptNewName, ""
 	case "a":
@@ -32,6 +38,95 @@ func (m Model) updateEnv(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 	}
 	return m, nil
+}
+
+// moveEnvCursor moves the Env cursor and hides any revealed value.
+func (m Model) moveEnvCursor(key string) Model {
+	step := 1
+	if key == "up" || key == "k" {
+		step = -1
+	}
+	m.envCursor = clampIndex(m.envCursor+step, len(m.envEntries()))
+	m.clearReveal()
+	return m
+}
+
+// startEnvValue opens the hidden prompt for the entry's new value.
+func (m Model) startEnvValue(name string) Model {
+	if name != "" {
+		m.prompt, m.input, m.pending = promptEnvValue, "", name
+	}
+	return m
+}
+
+// submitEnvValue writes the typed value; an empty value keeps the prompt open.
+func (m Model) submitEnvValue() (tea.Model, tea.Cmd) {
+	if m.input == "" {
+		return m, nil
+	}
+	name, value := m.pending, m.input
+	m.prompt, m.input, m.pending = promptNone, "", ""
+	return m, setValueCmd(m.deps, name, value)
+}
+
+// setValueCmd writes a local entry to pass. A 1Password entry goes to
+// 1Password first, so pass never holds a value 1Password lacks.
+func setValueCmd(deps Deps, name, value string) tea.Cmd {
+	return func() tea.Msg {
+		typed := []byte(value)
+		defer clear(typed)
+		current, err := deps.Mapping()
+		if err != nil {
+			return errMsg{err}
+		}
+		secret, _ := current.Find(name)
+		if secret.Ref != "" {
+			return setOnePasswordValue(deps, name, secret.Ref, typed)
+		}
+		if err := deps.Store.Insert(context.Background(), name, typed); err != nil {
+			return errMsg{err}
+		}
+		return mutatedMsg{"set " + name + " in pass"}
+	}
+}
+
+// setOnePasswordValue writes ref, reads it back, copies it to pass, then
+// marks the entry synced.
+func setOnePasswordValue(deps Deps, name, ref string, value []byte) tea.Msg {
+	ctx := context.Background()
+	if err := deps.Fields.SetField(ctx, ref, value); err != nil {
+		return errMsg{err}
+	}
+	stored, err := deps.Source.Read(ctx, ref)
+	if err != nil {
+		return errMsg{err}
+	}
+	defer clear(stored)
+	if !bytes.Equal(stored, value) {
+		return errMsg{fmt.Errorf("1Password did not keep the new value for %s; pass unchanged", name)}
+	}
+	if err := deps.Store.Insert(ctx, name, value); err != nil {
+		return errMsg{fmt.Errorf("%w; run a sync to copy it", err)}
+	}
+	if err := markSynced(deps, name); err != nil {
+		return errMsg{err}
+	}
+	return mutatedMsg{"set " + name + " in 1Password and pass"}
+}
+
+// markSynced stamps the entry's sync time in the saved state.
+func markSynced(deps Deps, name string) error {
+	state, err := deps.State()
+	if err != nil {
+		return err
+	}
+	if state.Entries == nil {
+		state.Entries = map[string]syncer.EntryState{}
+	}
+	entry := state.Entries[name]
+	entry.SyncedAt = deps.Now()
+	state.Entries[name] = entry
+	return deps.SaveState(state)
 }
 
 // toggleOrRemoveEnv turns the env variable on or off (space) or asks to
@@ -203,8 +298,15 @@ func editSecret(deps Deps, pass string, change func(*mapping.Secret)) error {
 func (m Model) envPromptText() string {
 	name := m.pending
 	secret, _ := m.mapping.Find(name)
-	if m.prompt == promptEnvName {
+	switch m.prompt {
+	case promptEnvName:
 		return "Env name for " + name + "\n> " + m.input
+	case promptEnvValue:
+		target := "pass"
+		if secret.Ref != "" {
+			target = "1Password " + secret.Ref
+		}
+		return "New value for " + name + " (hidden)\nwrites " + target + "\n> " + mask(m.input)
 	}
 	return "Remove env " + secret.Env + " from " + name + " — type the env name to confirm\n> " + m.input
 }
@@ -220,7 +322,11 @@ func (m Model) envView() string {
 	table := alignColumns(rows)
 	table[0] = m.styles.dim.Render(table[0])
 	title := m.styles.title.Render("Env vars") + m.styles.dim.Render(" ─ "+m.deps.MappingPath)
-	return strings.Join(append([]string{title, ""}, table...), "\n")
+	lines := append([]string{title, ""}, table...)
+	if name, _ := m.envSelection(); name != "" {
+		lines = append(lines, "", "Value  "+m.valueText(name))
+	}
+	return strings.Join(lines, "\n")
 }
 
 // alignColumns pads each cell to its column's widest visible value.

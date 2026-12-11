@@ -28,6 +28,7 @@ type Deps struct {
 	Store       *store.Store
 	Source      syncer.Source
 	Items       ItemSource
+	Fields      FieldWriter
 	State       func() (syncer.State, error)
 	SaveState   func(syncer.State) error
 	Now         func() time.Time
@@ -40,6 +41,11 @@ type Deps struct {
 type ItemSource interface {
 	ListItems(ctx context.Context) ([]opcli.Item, error)
 	ItemFields(ctx context.Context, id string) (opcli.Item, error)
+}
+
+// FieldWriter writes one 1Password field from a value read on stdin.
+type FieldWriter interface {
+	SetField(ctx context.Context, ref string, value []byte) error
 }
 
 // Run opens the TUI. It is a thin shell: all logic is in Model.
@@ -86,6 +92,7 @@ const (
 	promptEnvName
 	promptEnvRemove
 	promptNewEnv
+	promptEnvValue
 )
 
 // pickerStep tracks the add-from-1Password picker stages.
