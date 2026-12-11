@@ -2,6 +2,7 @@ package opcli_test
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -123,5 +124,137 @@ func TestItemFieldsDecodesReferencesAndIgnoresValue(t *testing.T) {
 	field := item.Fields[0]
 	if field.Label != "credential" || field.Reference != "op://Private/PagerDuty/credential" || field.Type != "CONCEALED" {
 		t.Fatalf("field = %+v", field)
+	}
+}
+
+const editableItem = `{"id":"a1","title":"App","vault":{"name":"Private"},"fields":[` +
+	`{"label":"token","reference":"op://Private/App/token","type":"CONCEALED","value":"old-token"},` +
+	`{"label":"user","reference":"op://Private/App/Login/user","type":"STRING","value":"keep-me"}]}`
+
+func writeItem(t *testing.T, env *testenv.Env, id, document string) {
+	t.Helper()
+	path := filepath.Join(env.Root, "op-item-"+id+".json")
+	if err := os.WriteFile(path, []byte(document), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func editedFields(t *testing.T, env *testenv.Env, id string) map[string]string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(env.Root, "op-item-edit-"+id+".json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var document struct {
+		Fields []struct {
+			Reference string `json:"reference"`
+			Value     string `json:"value"`
+		} `json:"fields"`
+	}
+	if err := json.Unmarshal(data, &document); err != nil {
+		t.Fatal(err)
+	}
+	values := map[string]string{}
+	for _, field := range document.Fields {
+		values[field.Reference] = field.Value
+	}
+	return values
+}
+
+func hasEditCall(env *testenv.Env, t *testing.T) bool {
+	t.Helper()
+	for _, line := range env.Log(t, "op") {
+		if strings.HasPrefix(line, "item edit") {
+			return true
+		}
+	}
+	return false
+}
+
+func TestSetFieldWritesOnlyTheMatchingFieldAndKeepsValueOutOfArgv(t *testing.T) {
+	env, client := newClient(t)
+	writeItem(t, env, "App", editableItem)
+	if err := client.SetField(context.Background(), "op://Private/App/token", []byte(`new "quoted" token`)); err != nil {
+		t.Fatal(err)
+	}
+	values := editedFields(t, env, "a1")
+	if values["op://Private/App/token"] != `new "quoted" token` || values["op://Private/App/Login/user"] != "keep-me" {
+		t.Fatalf("edited values = %v", values)
+	}
+	for _, line := range env.Log(t, "op") {
+		if strings.Contains(line, "quoted") {
+			t.Fatalf("value in argv: %q", line)
+		}
+	}
+}
+
+func TestSetFieldFindsFieldInSection(t *testing.T) {
+	env, client := newClient(t)
+	writeItem(t, env, "App", editableItem)
+	if err := client.SetField(context.Background(), "op://Private/App/Login/user", []byte("new-user")); err != nil {
+		t.Fatal(err)
+	}
+	values := editedFields(t, env, "a1")
+	if values["op://Private/App/Login/user"] != "new-user" || values["op://Private/App/token"] != "old-token" {
+		t.Fatalf("edited values = %v", values)
+	}
+}
+
+func TestSetFieldUsesVaultAndAccountInGetAndEdit(t *testing.T) {
+	env, client := newClient(t)
+	client.Account = "work"
+	writeItem(t, env, "App", editableItem)
+	if err := client.SetField(context.Background(), "op://Private/App/token", []byte("v")); err != nil {
+		t.Fatal(err)
+	}
+	log := env.Log(t, "op")
+	want := []string{"item get App --vault Private --format json --account work", "item edit a1 --vault Private --account work"}
+	if len(log) != 2 || log[0] != want[0] || log[1] != want[1] {
+		t.Fatalf("op log = %q, want %q", log, want)
+	}
+}
+
+func TestSetFieldUnknownFieldErrorsWithoutEdit(t *testing.T) {
+	env, client := newClient(t)
+	writeItem(t, env, "App", editableItem)
+	err := client.SetField(context.Background(), "op://Private/App/missing", []byte("v"))
+	if err == nil || !strings.Contains(err.Error(), "op://Private/App/missing") {
+		t.Fatalf("err = %v", err)
+	}
+	if hasEditCall(env, t) {
+		t.Fatal("op item edit ran for an unknown field")
+	}
+}
+
+func TestSetFieldShortRefErrorsWithoutRunningOp(t *testing.T) {
+	env, client := newClient(t)
+	err := client.SetField(context.Background(), "op://Private/App", []byte("v"))
+	if err == nil || !strings.Contains(err.Error(), "op://Private/App") {
+		t.Fatalf("err = %v", err)
+	}
+	if len(env.Log(t, "op")) != 0 {
+		t.Fatalf("op ran for a malformed ref: %q", env.Log(t, "op"))
+	}
+}
+
+func TestSetFieldRefusesItemWithPasskey(t *testing.T) {
+	env, client := newClient(t)
+	writeItem(t, env, "App", strings.Replace(editableItem, `"fields":[`, `"fields":[{"label":"x","reference":"op://Private/App/x","type":"PassKey"},`, 1))
+	err := client.SetField(context.Background(), "op://Private/App/token", []byte("v"))
+	if err == nil || !strings.Contains(err.Error(), "passkey") {
+		t.Fatalf("err = %v", err)
+	}
+	if hasEditCall(env, t) {
+		t.Fatal("op item edit ran for an item with a passkey")
+	}
+}
+
+func TestSetFieldEditFailureReturnsStderrNotValue(t *testing.T) {
+	env, client := newClient(t)
+	writeItem(t, env, "App", editableItem)
+	env.SetOpEditFails(t)
+	err := client.SetField(context.Background(), "op://Private/App/token", []byte("brand-new-secret"))
+	if err == nil || !strings.Contains(err.Error(), "edit failed") || strings.Contains(err.Error(), "brand-new-secret") {
+		t.Fatalf("err = %v", err)
 	}
 }
