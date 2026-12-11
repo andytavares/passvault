@@ -23,6 +23,16 @@ type State struct {
 	LastTag string                `json:"last_tag"`
 }
 
+// MarkSynced sets the sync time of the entry at pass to at.
+func (s *State) MarkSynced(pass string, at time.Time) {
+	if s.Entries == nil {
+		s.Entries = map[string]EntryState{}
+	}
+	entry := s.Entries[pass]
+	entry.SyncedAt = at
+	s.Entries[pass] = entry
+}
+
 // LoadState reads the state file at path; a missing file yields empty state.
 func LoadState(path string) (State, error) {
 	data, err := os.ReadFile(path)

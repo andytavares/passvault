@@ -11,7 +11,6 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/atavares-klaviyo/pass-vault/internal/mapping"
-	"github.com/atavares-klaviyo/pass-vault/internal/syncer"
 )
 
 // updateEnv handles keys in the Env view.
@@ -81,7 +80,7 @@ func setValueCmd(deps Deps, name, value string) tea.Cmd {
 		}
 		secret, _ := current.Find(name)
 		if secret.Ref != "" {
-			return setOnePasswordValue(deps, name, secret.Ref, typed)
+			return setOnePasswordValue(deps, secret, typed)
 		}
 		if err := deps.Store.Insert(context.Background(), name, typed); err != nil {
 			return errMsg{err}
@@ -90,10 +89,10 @@ func setValueCmd(deps Deps, name, value string) tea.Cmd {
 	}
 }
 
-// setOnePasswordValue writes ref, reads it back, copies it to pass, then
-// marks the entry synced.
-func setOnePasswordValue(deps Deps, name, ref string, value []byte) tea.Msg {
-	ctx := context.Background()
+// setOnePasswordValue writes the secret's ref, reads it back, copies it to
+// pass, then marks the entry synced.
+func setOnePasswordValue(deps Deps, secret mapping.Secret, value []byte) tea.Msg {
+	ctx, name, ref := context.Background(), secret.Pass, secret.Ref
 	if err := deps.Fields.SetField(ctx, ref, value); err != nil {
 		return errMsg{err}
 	}
@@ -108,24 +107,19 @@ func setOnePasswordValue(deps Deps, name, ref string, value []byte) tea.Msg {
 	if err := deps.Store.Insert(ctx, name, value); err != nil {
 		return errMsg{fmt.Errorf("%w; run a sync to copy it", err)}
 	}
-	if err := markSynced(deps, name); err != nil {
+	if err := saveSynced(deps, name); err != nil {
 		return errMsg{err}
 	}
 	return mutatedMsg{"set " + name + " in 1Password and pass"}
 }
 
-// markSynced stamps the entry's sync time in the saved state.
-func markSynced(deps Deps, name string) error {
+// saveSynced stamps the entry's sync time in the saved state.
+func saveSynced(deps Deps, name string) error {
 	state, err := deps.State()
 	if err != nil {
 		return err
 	}
-	if state.Entries == nil {
-		state.Entries = map[string]syncer.EntryState{}
-	}
-	entry := state.Entries[name]
-	entry.SyncedAt = deps.Now()
-	state.Entries[name] = entry
+	state.MarkSynced(name, deps.Now())
 	return deps.SaveState(state)
 }
 

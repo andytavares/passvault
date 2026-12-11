@@ -131,9 +131,9 @@ const editableItem = `{"id":"a1","title":"App","vault":{"name":"Private"},"field
 	`{"label":"token","reference":"op://Private/App/token","type":"CONCEALED","value":"old-token"},` +
 	`{"label":"user","reference":"op://Private/App/Login/user","type":"STRING","value":"keep-me"}]}`
 
-func writeItem(t *testing.T, env *testenv.Env, id, document string) {
+func writeItem(t *testing.T, env *testenv.Env, document string) {
 	t.Helper()
-	path := filepath.Join(env.Root, "op-item-"+id+".json")
+	path := filepath.Join(env.Root, "op-item-App.json")
 	if err := os.WriteFile(path, []byte(document), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +173,7 @@ func hasEditCall(env *testenv.Env, t *testing.T) bool {
 
 func TestSetFieldWritesOnlyTheMatchingFieldAndKeepsValueOutOfArgv(t *testing.T) {
 	env, client := newClient(t)
-	writeItem(t, env, "App", editableItem)
+	writeItem(t, env, editableItem)
 	if err := client.SetField(context.Background(), "op://Private/App/token", []byte(`new "quoted" token`)); err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +190,7 @@ func TestSetFieldWritesOnlyTheMatchingFieldAndKeepsValueOutOfArgv(t *testing.T) 
 
 func TestSetFieldFindsFieldInSection(t *testing.T) {
 	env, client := newClient(t)
-	writeItem(t, env, "App", editableItem)
+	writeItem(t, env, editableItem)
 	if err := client.SetField(context.Background(), "op://Private/App/Login/user", []byte("new-user")); err != nil {
 		t.Fatal(err)
 	}
@@ -203,7 +203,7 @@ func TestSetFieldFindsFieldInSection(t *testing.T) {
 func TestSetFieldUsesVaultAndAccountInGetAndEdit(t *testing.T) {
 	env, client := newClient(t)
 	client.Account = "work"
-	writeItem(t, env, "App", editableItem)
+	writeItem(t, env, editableItem)
 	if err := client.SetField(context.Background(), "op://Private/App/token", []byte("v")); err != nil {
 		t.Fatal(err)
 	}
@@ -216,7 +216,7 @@ func TestSetFieldUsesVaultAndAccountInGetAndEdit(t *testing.T) {
 
 func TestSetFieldUnknownFieldErrorsWithoutEdit(t *testing.T) {
 	env, client := newClient(t)
-	writeItem(t, env, "App", editableItem)
+	writeItem(t, env, editableItem)
 	err := client.SetField(context.Background(), "op://Private/App/missing", []byte("v"))
 	if err == nil || !strings.Contains(err.Error(), "op://Private/App/missing") {
 		t.Fatalf("err = %v", err)
@@ -239,7 +239,7 @@ func TestSetFieldShortRefErrorsWithoutRunningOp(t *testing.T) {
 
 func TestSetFieldRefusesItemWithPasskey(t *testing.T) {
 	env, client := newClient(t)
-	writeItem(t, env, "App", strings.Replace(editableItem, `"fields":[`, `"fields":[{"label":"x","reference":"op://Private/App/x","type":"PassKey"},`, 1))
+	writeItem(t, env, strings.Replace(editableItem, `"fields":[`, `"fields":[{"label":"x","reference":"op://Private/App/x","type":"PassKey"},`, 1))
 	err := client.SetField(context.Background(), "op://Private/App/token", []byte("v"))
 	if err == nil || !strings.Contains(err.Error(), "passkey") {
 		t.Fatalf("err = %v", err)
@@ -251,7 +251,7 @@ func TestSetFieldRefusesItemWithPasskey(t *testing.T) {
 
 func TestSetFieldEditFailureReturnsStderrNotValue(t *testing.T) {
 	env, client := newClient(t)
-	writeItem(t, env, "App", editableItem)
+	writeItem(t, env, editableItem)
 	env.SetOpEditFails(t)
 	err := client.SetField(context.Background(), "op://Private/App/token", []byte("brand-new-secret"))
 	if err == nil || !strings.Contains(err.Error(), "edit failed") || strings.Contains(err.Error(), "brand-new-secret") {
